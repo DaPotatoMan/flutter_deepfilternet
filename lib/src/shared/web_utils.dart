@@ -2,6 +2,7 @@ import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/services.dart';
+import 'package:web/web.dart' as web;
 
 class WebAsset {
   static const base = 'packages/deepfilternet/assets/web';
@@ -13,7 +14,7 @@ class WebAsset {
 
   static String resolvePath(String filename) {
     final path = ui_web.assetManager.getAssetUrl('$base/$filename');
-    return Uri.base.resolve(path).toString();
+    return Uri.parse(web.document.baseURI).resolve(path).toString();
   }
 
   static Future<ByteData> load(String filename) {
