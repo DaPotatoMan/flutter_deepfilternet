@@ -9,24 +9,8 @@ import 'package:isolate_channel/isolate_channel.dart';
 
 const _logChannelName = 'deepfilternet/logs';
 
-enum _WorkerMethod {
-  initialize,
-  process,
-  setAttenuationLimit,
-  setPostFilterBeta,
-  dispose;
-
-  static _WorkerMethod? parse(String name) {
-    for (final method in values) {
-      if (method.name == name) return method;
-    }
-
-    return null;
-  }
-}
-
 extension _CallUtils on IsolateMethodCall {
-  _WorkerMethod? get methodKind => .parse(method);
+  WorkerMethod? get methodKind => .parse(method);
 }
 
 /// A method channel that rejects work after its worker has been disposed.
@@ -35,7 +19,7 @@ final class _WorkerMethodChannel extends IsolateMethodChannel {
 
   bool _disposed = false;
 
-  Future<T> invoke<T>(_WorkerMethod method, [dynamic arguments]) {
+  Future<T> invoke<T>(WorkerMethod method, [dynamic arguments]) {
     return invokeMethod<T>(method.name, arguments);
   }
 
@@ -51,7 +35,7 @@ final class _WorkerMethodChannel extends IsolateMethodChannel {
   /// Sends the disposal request while preventing all subsequent invocations.
   Future<void> disposeWorker() {
     _disposed = true;
-    return super.invokeMethod<void>(_WorkerMethod.dispose.name);
+    return super.invokeMethod<void>(WorkerMethod.dispose.name);
   }
 }
 

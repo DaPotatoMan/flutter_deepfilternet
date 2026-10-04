@@ -20,3 +20,10 @@ class WebAsset {
     return rootBundle.load('$base/$filename');
   }
 }
+
+extension JSObjectUtils on JSObject {
+  /// A single-element JS array of this object, for `postMessage`'s transfer list.
+  ///
+  /// Moves ownership to the receiver; this object is detached afterwards.
+  JSArray<JSAny?> createTransfer() => .new()..add(this);
+}

@@ -7,30 +7,131 @@ import 'package:deepfilternet/src/shared/web_utils.dart';
 import 'package:deepfilternet/src/worker/worker.dart' as stub;
 import 'package:web/web.dart' as web;
 
-enum _EventType { initialize, process, setAttenuationLimit, setPostFilterBeta, dispose }
+enum _WorkerResponseType {
+  ready,
+  result,
+  error;
 
-final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
-  new _(this._worker, this._state, super.frameLength) {
-    _worker.onmessage = ((web.Event event) {
-      final response = _WorkerResponse.fromMessage(event);
-      final reply = _replies.remove(response.id);
-      if (reply == null) return;
-      if (response.type == 'error') {
-        reply.completeError(StateError('${response.message}\n${response.stack ?? ''}'));
-      } else {
-        reply.complete(response);
-      }
-    }).toJS;
-    _worker.onerror = ((web.Event event) {
-      _fail(StateError('DeepFilterNet worker failed: $event'));
-    }).toJS;
+  static _WorkerResponseType? parse(String name) {
+    for (final type in values) {
+      if (type.name == name) return type;
+    }
+
+    return null;
+  }
+}
+
+class const _WorkerRequest({
+  required final WorkerMethod method,
+  final JSUint8Array? modelBytes,
+  final double? attenLimitDb,
+  final JSFloat32Array? frame,
+  final double? limitDb,
+  final double? beta,
+  final JSArray<JSAny?>? transfer,
+}) {
+  new dispose() : this(method: .dispose);
+}
+
+/// Low-level messaging for a browser worker.
+final class _WorkerMessageChannel(final web.Worker _worker) {
+  this {
+    _worker.onmessage = _onMessage.toJS;
+    _worker.onerror = _onError.toJS;
   }
 
-  final web.Worker _worker;
-  final int _state;
   final Map<int, Completer<_WorkerResponse>> _replies = {};
   int _nextId = 0;
-  bool _disposed = false;
+  Object? _failure;
+
+  bool get isFailed => _failure != null;
+
+  Future<_WorkerResponse> send(_WorkerRequest request, {int? state}) {
+    if (_failure case final failure?) return Future.error(failure);
+
+    final id = _nextId++;
+    final reply = Completer<_WorkerResponse>();
+    _replies[id] = reply;
+
+    final message = _WorkerRequestMessage.fromRequest(id: id, request: request, state: state);
+    final transfer = request.transfer;
+
+    if (transfer == null) {
+      _worker.postMessage(message);
+    } else {
+      _worker.postMessage(message, transfer);
+    }
+
+    return reply.future;
+  }
+
+  void terminate(Object error) {
+    _worker.terminate();
+    _fail(error);
+  }
+
+  void _onMessage(web.Event event) {
+    final response = _WorkerResponse.fromMessage(event);
+    final reply = _replies.remove(response.id);
+    if (reply == null) return;
+
+    switch (response.type) {
+      case .error:
+        reply.completeError(StateError('${response.message}\n${response.stack ?? ''}'));
+
+      case .ready || .result:
+        reply.complete(response);
+
+      case null:
+        reply.completeError(StateError('Invalid DeepFilterNet worker response type: ${response.rawType}.'));
+    }
+  }
+
+  void _onError(web.Event event) {
+    _fail(StateError('DeepFilterNet worker failed: $event'));
+  }
+
+  void _fail(Object error) {
+    _failure ??= error;
+    for (final reply in _replies.values) {
+      if (!reply.isCompleted) reply.completeError(error);
+    }
+    _replies.clear();
+  }
+}
+
+/// A request/response channel for the DeepFilterNet web worker.
+final class _WorkerRpcChannel(final _WorkerMessageChannel _messages) {
+  final _state = Required<int>(
+    onThrow: () => throw StateError('The DeepFilterNet web worker has not been initialized.'),
+  );
+
+  late final dispose = Once<void>(() async {
+    try {
+      if (!_messages.isFailed) await _send(.dispose());
+    } finally {
+      _messages.terminate(StateError('This DeepFilterNet worker has been disposed.'));
+    }
+  });
+
+  void initializeState(int state) => _state.setOnce(state);
+
+  Future<_WorkerResponse> invoke(_WorkerRequest request) {
+    if (dispose.isInvoked) return Future.error(StateError('This DeepFilterNet worker has been disposed.'));
+
+    return _send(request);
+  }
+
+  void terminate() => _messages.terminate(StateError('The DeepFilterNet web worker was terminated.'));
+
+  Future<_WorkerResponse> _send(_WorkerRequest request) =>
+      _messages.send(request, state: request.method == .initialize ? null : _state.value);
+}
+
+final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
+  new _(this._channel, super.frameLength);
+
+  final _WorkerRpcChannel _channel;
 
   static Future<DeepFilterNetWorker> spawn({
     String? modelPath,
@@ -46,20 +147,24 @@ final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
       web.WorkerOptions(type: 'module', name: 'deepfilternet'),
     );
 
-    final bridge = DeepFilterNetWorker._(worker, 0, 0);
+    final channel = _WorkerRpcChannel(_WorkerMessageChannel(worker));
 
     try {
       final asset = await WebAsset.load('DeepFilterNet3_onnx.tar.gz');
       final model = Uint8List.fromList(asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes));
       final buffer = model.buffer.toJS;
-      final response = await bridge._send(
-        modelBytes: JSUint8Array(buffer, 0, model.length),
-        attenLimitDb: attenLimitDb,
-        transfer: _transfer(buffer),
+      final response = await channel.invoke(
+        .new(
+          method: .initialize,
+          modelBytes: JSUint8Array(buffer, 0, model.length),
+          attenLimitDb: attenLimitDb,
+          transfer: buffer.createTransfer(),
+        ),
       );
-      return ._(worker, response.state!, response.frameLength!);
+      channel.initializeState(response.state!);
+      return ._(channel, response.frameLength!);
     } catch (_) {
-      worker.terminate();
+      channel.terminate();
       rethrow;
     }
   }
@@ -69,93 +174,35 @@ final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
 
   @override
   Future<Float32List> process(Float32List frame) async {
-    _ensureUsable();
     if (frame.length != frameLength) {
       throw ArgumentError.value(frame.length, 'frame.length', 'Expected exactly $frameLength samples.');
     }
     final buffer = frame.buffer.toJS;
-    final response = await _send(
-      type: _EventType.process,
-      frame: JSFloat32Array(buffer, frame.offsetInBytes, frame.length),
-      transfer: _transfer(buffer),
+    final response = await _channel.invoke(
+      .new(
+        method: .process,
+        frame: JSFloat32Array(buffer, frame.offsetInBytes, frame.length),
+        transfer: buffer.createTransfer(),
+      ),
     );
     return Float32List.fromList(response.frame!.toDart);
   }
 
   @override
-  Future<void> setAttenuationLimit(double limitDb) async {
-    _ensureUsable();
-    await _send(type: _EventType.setAttenuationLimit, limitDb: limitDb);
-  }
+  Future<void> setAttenuationLimit(double limitDb) =>
+      _channel.invoke(.new(method: .setAttenuationLimit, limitDb: limitDb));
 
   @override
-  Future<void> setPostFilterBeta(double beta) async {
-    _ensureUsable();
-    await _send(type: _EventType.setPostFilterBeta, beta: beta);
-  }
+  Future<void> setPostFilterBeta(double beta) => _channel.invoke(.new(method: .setPostFilterBeta, beta: beta));
 
   @override
-  Future<void> dispose() async {
-    if (_disposed) return;
-    _disposed = true;
-    try {
-      await _send(type: _EventType.dispose);
-    } finally {
-      _worker.terminate();
-      _fail(StateError('DeepFilterNet worker has been disposed.'));
-    }
-  }
-
-  Future<_WorkerResponse> _send({
-    _EventType type = _EventType.initialize,
-    JSUint8Array? modelBytes,
-    double? attenLimitDb,
-    JSFloat32Array? frame,
-    double? limitDb,
-    double? beta,
-    JSArray<JSAny?>? transfer,
-  }) {
-    final id = _nextId++;
-    final reply = Completer<_WorkerResponse>();
-    _replies[id] = reply;
-    final message = _WorkerRequest(
-      id: id,
-      type: type.name,
-      state: _state,
-      modelBytes: modelBytes,
-      attenLimitDb: attenLimitDb,
-      frame: frame,
-      limitDb: limitDb,
-      beta: beta,
-    );
-    if (transfer == null) {
-      _worker.postMessage(message);
-    } else {
-      _worker.postMessage(message, transfer);
-    }
-    return reply.future;
-  }
-
-  void _ensureUsable() {
-    if (_disposed) {
-      throw StateError('This DeepFilterNet worker has been disposed.');
-    }
-  }
-
-  void _fail(Object error) {
-    for (final reply in _replies.values) {
-      if (!reply.isCompleted) reply.completeError(error);
-    }
-    _replies.clear();
-  }
+  Future<void> dispose() => _channel.dispose();
 }
-
-JSArray<JSAny?> _transfer(JSObject value) => .new()..add(value);
 
 @JS()
 @anonymous
-extension type _WorkerRequest._(JSObject _) implements JSObject {
-  external factory _WorkerRequest({
+extension type _WorkerRequestMessage._(JSObject _) implements JSObject {
+  external factory({
     required int id,
     required String type,
     int? state,
@@ -165,6 +212,21 @@ extension type _WorkerRequest._(JSObject _) implements JSObject {
     double? limitDb,
     double? beta,
   });
+
+  factory fromRequest({
+    required int id,
+    required _WorkerRequest request,
+    required int? state,
+  }) => .new(
+    id: id,
+    type: request.method.name,
+    state: state,
+    modelBytes: request.modelBytes,
+    attenLimitDb: request.attenLimitDb,
+    frame: request.frame,
+    limitDb: request.limitDb,
+    beta: request.beta,
+  );
 }
 
 extension type _WorkerResponse(JSObject _) implements JSObject {
@@ -175,8 +237,11 @@ extension type _WorkerResponse(JSObject _) implements JSObject {
     return .new(event.data! as JSObject);
   }
 
+  _WorkerResponseType? get type => .parse(rawType);
+
+  @JS('type')
+  external String get rawType;
   external int get id;
-  external String get type;
   external int? get state;
   external int? get frameLength;
   external JSFloat32Array? get frame;
