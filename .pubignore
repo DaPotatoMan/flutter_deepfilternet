@@ -1,0 +1,25 @@
+# Dart / Flutter build & tooling artifacts (note: .pubignore overrides .gitignore)
+.dart_tool/
+.flutter-plugins-dependencies
+.metadata
+/pubspec.lock
+build/
+coverage/
+**/doc/api/
+*.log
+*.iml
+.idea/
+
+# Native Rust submodule, patches, and C/FFI generation configs (not needed by consumers)
+native/
+cbindgen.toml
+ffigen.yaml
+
+# Dev tooling and benchmarks
+benchmark/
+tool/
+
+# Editor and CI configuration
+.vscode/
+.github/
+.gitmodules

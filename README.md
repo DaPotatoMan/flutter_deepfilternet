@@ -8,7 +8,7 @@ into Android, iOS, macOS, Windows, and Linux applications.
 ## Requirements
 
 - Flutter 3.38 or newer
-- Dart 3.10 or newer
+- Dart 3.13.1 or newer
 - Network access to GitHub Releases on the first build for a target
 
 Consuming applications do not need Rust, Cargo, cbindgen, or a native compiler.
