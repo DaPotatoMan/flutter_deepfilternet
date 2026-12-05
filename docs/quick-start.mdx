@@ -1,0 +1,69 @@
+---
+title: Quick Start
+description: Install deepfilternet, run speech noise suppression with DeepFilterNetWorker, and pick the right API for your app.
+---
+
+For most Flutter apps, use `DeepFilterNetWorker`. It runs DeepFilterNet off the UI thread (in a dedicated Dart `Isolate` on native platforms and a module `Web Worker` on Web) so audio processing does not drop frames.
+
+## 1. Install
+
+This package requires Flutter `3.38.0` or newer and Dart `3.13.1` or newer.
+
+```sh
+flutter pub add deepfilternet
+```
+
+Import it in your Dart file:
+
+```dart
+import 'package:deepfilternet/deepfilternet.dart';
+```
+
+> On native platforms, Dart build hooks download, SHA-256 verify, and bundle the prebuilt `libdf` library on your first build. You need network access to GitHub Releases once per target, and you do not need Rust or a C compiler.
+
+## 2. Minimal example
+
+Create one worker per audio stream, pass 48 kHz mono `Float32List` audio through `DFHelpers.processBufferAsync()`, and dispose of the worker when finished:
+
+```dart
+import 'dart:typed_data';
+import 'package:deepfilternet/deepfilternet.dart';
+
+Future<Float32List> enhanceBuffer(Float32List mono48kSamples) async {
+  final worker = await DeepFilterNetWorker.spawn(attenLimitDb: 100);
+  try {
+    return await DFHelpers.processBufferAsync(worker, mono48kSamples);
+  } finally {
+    await worker.dispose();
+  }
+}
+```
+
+`DFHelpers.processBufferAsync()` slices the buffer into exact `worker.frameLength` frames (480 samples, or 10 ms, for the bundled DeepFilterNet3 model), zero-pads any partial tail frame, and trims the output back to the original length. For live streams or PCM16 byte conversions, see [Audio Format & Framing](/audio-framing).
+
+> On Web, `DeepFilterNetWorker.spawn()` initializes the WebAssembly runtime and bundled model inside the worker automatically. You do not need to call `DeepFilterNet.initialize()` first.
+
+## Choosing an API
+
+`deepfilternet` exposes two classes with the same core capabilities:
+
+| Feature | `DeepFilterNetWorker` (recommended) | `DeepFilterNet` (synchronous) |
+| --- | --- | --- |
+| Execution | Dedicated Isolate (native) or Web Worker (Web) | Caller's thread or isolate |
+| Safe on UI thread | Yes | No, blocks caller during `process()` |
+| Web setup | Automatic inside `spawn()` | Requires `await DeepFilterNet.initialize()` first |
+| Custom `modelPath` | Native only | Native only |
+| Diagnostic `logs` | Native only | Native only |
+| Best for | Flutter UI apps, live mic streams, Web apps | Custom background isolates, CLI tools, benchmarks |
+
+## Rules to keep in mind
+
+1. Keep one processor per audio stream. DeepFilterNet holds STFT and RNN state across frames, so do not share an instance between two streams or recreate it per frame.
+2. Pass exact frame lengths. Every call to `process()` expects `frameLength` samples (480 for DFN3); any other length throws `ArgumentError`.
+3. Call `dispose()` in a `finally` block or widget `dispose()` to free native or Wasm memory and stop the worker.
+
+## Next steps
+
+- Working with PCM16 bytes or a live microphone stream? Read [Audio Format & Framing](/audio-framing).
+- Want to adjust noise reduction strength? Read [Tuning & Quality](/tuning).
+- Already running inside your own background isolate? Read [Synchronous API & Models](/usage).

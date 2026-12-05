@@ -1,0 +1,58 @@
+---
+title: Background Worker
+description: Run DeepFilterNet off the UI thread using a dedicated Dart isolate on native platforms and a module Web Worker on Web.
+---
+
+`DeepFilterNetWorker` owns a stateful `DeepFilterNet` processor in a dedicated background worker. On Android, iOS, macOS, Windows, and Linux it runs in a Dart `Isolate` using `TransferableTypedData`. On Web it runs in a module `Web Worker` (`df_worker.js`) using transferable `ArrayBuffer`s.
+
+## Lifecycle
+
+Spawn one worker per audio stream, keep it alive for the duration of the stream (do not spawn one per frame), and dispose of it when finished:
+
+```dart
+final worker = await DeepFilterNetWorker.spawn(
+  attenLimitDb: 100,
+  logLevel: DeepFilterNetLogLevel.info, // Native only
+);
+
+final logSub = worker.logs.listen(debugPrint);
+
+try {
+  print(worker.frameLength); // 480 for bundled DFN3
+  final enhanced = await worker.process(inputFrame);
+
+  await worker.setAttenuationLimit(60);
+  await worker.setPostFilterBeta(0.02);
+} finally {
+  await logSub.cancel();
+  await worker.dispose();
+}
+```
+
+## Ordering and pipelining
+
+The worker processes submitted frames in strict FIFO order, which preserves DeepFilterNet's internal temporal state even if you pipeline multiple `process()` calls:
+
+```dart
+// Both frames are guaranteed to be processed in order (frame1 then frame2).
+final results = await Future.wait([
+  worker.process(frame1),
+  worker.process(frame2),
+]);
+```
+
+For real-time streams, awaiting each frame sequentially (or keeping at most 1 to 2 frames in flight) bounds latency and prevents the queue from growing if the device falls behind real time.
+
+## Buffer transfer semantics
+
+- On Web, passing a standalone `Float32List` transfers its underlying `ArrayBuffer` zero-copy to the worker. Do not read or reuse that `Float32List` after calling `process()`. Treating the input buffer as consumed on all platforms keeps behavior consistent everywhere.
+- If you pass a view into a larger buffer (for example `Float32List.sublistView(wavSamples, offset, offset + 480)`), `DeepFilterNetWorker` copies only that 480-sample slice before transferring so sibling slices remain valid.
+
+## Custom models and logs
+
+- Pass `DeepFilterNetWorker.spawn(modelPath: '/path/to/model.tar.gz')` on native platforms to load a custom compatible ONNX tarball. Web does not support `modelPath` and throws `UnsupportedError`.
+- Pass `logLevel` on native platforms to stream native diagnostic messages through `worker.logs`. On Web, `worker.logs` is always an empty stream.
+
+## Disposal
+
+`await worker.dispose()` frees the underlying processor, closes the `logs` stream, and shuts down the isolate or Web Worker. Calling `dispose()` more than once is safe; calling `process()`, `setAttenuationLimit()`, or `setPostFilterBeta()` after disposal rejects with `StateError`.

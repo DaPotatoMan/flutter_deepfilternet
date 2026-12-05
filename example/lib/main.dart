@@ -64,7 +64,6 @@ class _SmokeTestPageState extends State<SmokeTestPage> {
 
       debugPrint('converted to wav: ${wav.samples.length}');
 
-      await DeepFilterNet.initialize();
       filter = await .spawn(logLevel: .debug);
       debugPrint('created dfnet');
 

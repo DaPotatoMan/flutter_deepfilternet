@@ -1,0 +1,89 @@
+---
+title: Audio Format & Framing
+description: Prepare 48 kHz mono Float32 frames from WAV files, PCM16 buffers, or live microphone streams using DFHelpers.
+---
+
+DeepFilterNet expects audio in a fixed format. The package includes `DFHelpers` to handle common PCM16 conversions, mono downmixing, buffer framing, and live stream buffering.
+
+## Audio format contract
+
+| Property | Requirement |
+| --- | --- |
+| Sample rate | 48,000 Hz (48 kHz). Resample other rates (such as 16 kHz or 44.1 kHz) before processing. |
+| Channels | Mono (1 channel). For stereo audio, downmix to mono or run one processor per channel. |
+| Sample format | 32-bit float (`Float32List`), normalized to `[-1.0, 1.0]`. |
+| Frame length | Exactly `frameLength` samples (480 samples, or 10 ms at 48 kHz, for bundled DFN3). |
+| Ordering | Strictly sequential. DeepFilterNet carries STFT and RNN state from frame to frame. |
+
+## Converting between PCM16 and Float32
+
+Most microphone plugins and WAV files provide signed 16-bit little-endian PCM (`Uint8List` or `Int16List`). Use `DFHelpers` to convert in either direction:
+
+```dart
+import 'dart:typed_data';
+import 'package:deepfilternet/deepfilternet.dart';
+
+// PCM16 bytes (Uint8List) <-> Float32List
+final Float32List samples = DFHelpers.pcm16BytesToFloat32(pcmBytes);
+final Uint8List outBytes = DFHelpers.float32ToPcm16Bytes(samples);
+
+// Int16List <-> Float32List
+final Float32List fromInt16 = DFHelpers.pcm16ToFloat32(int16Samples);
+final Int16List backToInt16 = DFHelpers.float32ToPcm16(fromInt16);
+```
+
+Both byte helpers default to `Endian.little` and accept an optional `endian` parameter. `pcm16BytesToFloat32` throws `ArgumentError` if the byte length is odd, and the float-to-PCM16 helpers clamp out-of-range values to `[-1.0, 1.0]`.
+
+## Downmixing stereo or multi-channel audio
+
+If your input is interleaved multi-channel float32 audio (such as stereo), downmix it to mono before processing:
+
+```dart
+final Float32List mono = DFHelpers.interleavedToMono(
+  stereoSamples,
+  channels: 2,
+);
+```
+
+## Processing a full buffer (chunk, pad, trim)
+
+Recordings and WAV files rarely have a sample count that divides evenly by `frameLength`. `DFHelpers.processBufferAsync()` (for `DeepFilterNetWorker`) and `DFHelpers.processBuffer()` (for synchronous `DeepFilterNet`) slice the input into `frameLength` frames, zero-pad the final partial frame, and trim the output back to `samples.length`:
+
+```dart
+final worker = await DeepFilterNetWorker.spawn(attenLimitDb: 100);
+try {
+  final samples = DFHelpers.pcm16BytesToFloat32(pcmBytes);
+  final enhanced = await DFHelpers.processBufferAsync(worker, samples);
+  final outBytes = DFHelpers.float32ToPcm16Bytes(enhanced);
+} finally {
+  await worker.dispose();
+}
+```
+
+## Processing a live microphone stream
+
+Microphone plugins usually emit arbitrary chunk sizes (such as 960, 1024, or 2048 bytes). `DFHelpers.processStream()` buffers incoming `Float32List` chunks into exact `worker.frameLength` frames, processes them in order, and flushes any remaining tail samples when the stream closes:
+
+```dart
+final worker = await DeepFilterNetWorker.spawn(attenLimitDb: 100);
+try {
+  final enhancedFrames = DFHelpers.processStream(
+    worker,
+    micPcm16Stream.map(DFHelpers.pcm16BytesToFloat32),
+  );
+
+  await for (final frame in enhancedFrames) {
+    final pcmOut = DFHelpers.float32ToPcm16Bytes(frame);
+    // Write pcmOut to a player, encoder, or WebRTC track.
+  }
+} finally {
+  await worker.dispose();
+}
+```
+
+## Handling other sample rates
+
+DeepFilterNet3 is trained at 48 kHz. Passing 16 kHz or 44.1 kHz audio without resampling distorts pitch and formants and hurts noise suppression quality.
+
+- Configure your recorder plugin for 48,000 Hz mono capture when the device supports it.
+- For pre-recorded files in other formats or sample rates, decode and resample to 48 kHz mono first. See [example/lib/main.dart](https://github.com/DaPotatoMan/flutter_deepfilternet/blob/main/example/lib/main.dart) for an example using `audio_decoder`.

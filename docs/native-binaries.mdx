@@ -1,0 +1,47 @@
+---
+title: Native Binaries & Releases
+description: How Dart build hooks download, verify, cache, and bundle prebuilt libdf binaries across native platforms, plus maintainer release workflows.
+---
+
+There are no official upstream prebuilt C-API binaries for DeepFilterNet. This package builds and publishes prebuilt `libdf` binaries via GitHub Actions from the pinned `native/DeepFilterNet` submodule with the `capi`, `default-model`, and `tract` features enabled, applying `native/patches/use-embedded-model.patch` so the C API can use the compiled-in model.
+
+## How `hook/build.dart` works
+
+On the first build for a given target OS and architecture, [hook/build.dart](https://github.com/DaPotatoMan/flutter_deepfilternet/blob/main/hook/build.dart):
+
+1. Resolves the Rust target triple and platform library name (`libdf.so`, `libdf.dylib`, or `df.dll`).
+2. Downloads `SHA256SUMS.txt` from the pinned GitHub Release tag and caches it under `native_cache/<releaseTag>/`.
+3. Downloads the matching target binary (or `DeepFilter.xcframework.zip` on iOS) with automatic retry on transient failures.
+4. Verifies the downloaded bytes against the published SHA-256 digest before writing them atomically to `native_cache/<releaseTag>/<targetTriple>/`.
+5. Extracts the requested `ios-arm64` or `ios-arm64-simulator` slice on iOS and registers the library as a bundled `CodeAsset`.
+
+A populated native-assets cache is reused on subsequent builds. A clean build on a new machine requires network access to GitHub Releases.
+
+## Releasing new native binaries
+
+The `Build libdf` GitHub Actions workflow runs on tags matching `libdf-v*`:
+
+```sh
+git tag libdf-v0.5.6-capi
+git push origin libdf-v0.5.6-capi
+```
+
+The release must contain the target-prefixed Android and desktop libraries, `DeepFilter.xcframework.zip`, and `SHA256SUMS.txt`. Do not move a published `libdf-v*` tag after release, because downstream machines may have cached its checksums and binaries.
+
+## Updating DeepFilterNet
+
+1. Update the `native/DeepFilterNet` submodule to the desired upstream commit or tag.
+2. Rebase or update patches in `native/patches/`.
+3. Regenerate `native/df.h` and Dart FFI bindings if the C API changed:
+   ```sh
+   cbindgen native/DeepFilterNet/libDF \
+     --config cbindgen.toml \
+     --output native/df.h
+   dart run ffigen --config ffigen.yaml
+   ```
+4. Tag and push a new `libdf-v*` release so CI publishes all target binaries and `SHA256SUMS.txt`.
+5. Update `releaseTag` in `hook/build.dart` only after the release assets are published with a complete checksum manifest.
+
+## Release validation
+
+The example app is a smoke-test harness, so passing it on one platform does not validate the whole release. Exercise each target after publishing: Android `arm64`, iOS simulator, iOS physical device, macOS, Windows, Linux, and Web.

@@ -1,0 +1,46 @@
+---
+title: Tuning & Quality
+description: Tune attenuation limits and post-filtering for natural speech or stronger noise suppression, and understand real-time latency.
+---
+
+Both `DeepFilterNetWorker` and `DeepFilterNet` let you change noise suppression parameters while streaming without recreating the processor.
+
+## Attenuation limit (`attenLimitDb`)
+
+`attenLimitDb` caps the maximum noise attenuation (in decibels) applied to the signal. The default is `100` dB, which leaves suppression effectively unrestricted.
+
+Lower values (around `12` to `20` dB) mix a controlled amount of original background ambiance back in. That avoids the abrupt "dead air" noise-gate effect during pauses and keeps speech sounding natural in voice calls and podcasts. Higher values (`40` to `100` dB) remove as much noise as possible, which suits speech recognition (ASR) and loud environments.
+
+```dart
+// Set at creation time:
+final worker = await DeepFilterNetWorker.spawn(attenLimitDb: 20);
+
+// Or update while streaming:
+await worker.setAttenuationLimit(60);
+```
+
+## Post-filter (`postFilterBeta`)
+
+DeepFilterNet includes an optional spectral post-filter that suppresses residual noise in heavily noisy frames. It defaults to `0.0` (disabled), and typical active values sit between `0.0` and `0.05` (commonly `0.02`). Higher values clean up faint residual noise between words, though values above `0.03` can make voices sound slightly thin or colored.
+
+```dart
+// Enable subtle post-filtering:
+await worker.setPostFilterBeta(0.02);
+
+// Disable post-filtering:
+await worker.setPostFilterBeta(0.0);
+```
+
+## Starting presets
+
+| Use case | `attenLimitDb` | `postFilterBeta` | Sound profile |
+| --- | --- | --- | --- |
+| Voice calls and podcasts | `15` to `25` | `0.0` | Keeps natural room tone with minimal artifacts |
+| General speech recording | `40` to `60` | `0.01` to `0.02` | Clean background with balanced vocal warmth |
+| ASR and loud environments | `100` | `0.02` | Maximum suppression for fans, traffic, or crowds |
+
+## Latency and real-time budget
+
+At 48 kHz, each 480-sample frame represents 10 ms of audio. To keep up with a live microphone stream without building delay, average per-frame processing time plus isolate or worker message overhead needs to stay under 10 ms.
+
+DeepFilterNet3 uses STFT framing with built-in lookahead (about 2 frames, or 20 ms, on top of the 10 ms hop), so expect around 30 to 40 ms of algorithmic latency in live pipelines. The first few frames of a new stream have no prior RNN history yet, so keep a single processor alive for the whole stream instead of resetting it between utterances.

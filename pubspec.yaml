@@ -5,6 +5,7 @@ version: 0.0.1
 homepage: https://github.com/DaPotatoMan/flutter_deepfilternet
 repository: https://github.com/DaPotatoMan/flutter_deepfilternet
 issue_tracker: https://github.com/DaPotatoMan/flutter_deepfilternet/issues
+documentation: https://docs.page/DaPotatoMan/flutter_deepfilternet
 
 topics:
   - audio

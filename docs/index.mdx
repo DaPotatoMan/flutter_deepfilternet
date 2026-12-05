@@ -1,0 +1,59 @@
+---
+title: DeepFilterNet for Flutter
+description: Real-time 48 kHz mono speech noise suppression for Flutter using native FFI and WebAssembly.
+---
+
+`deepfilternet` provides Flutter FFI and WebAssembly bindings for [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet). It runs real-time speech noise suppression on 48 kHz mono `Float32List` audio streams.
+
+On native platforms, Dart build hooks download, SHA-256 verify, and bundle the prebuilt `libdf` library on your first build. Consuming apps do not need Rust, Cargo, `cbindgen`, or a C compiler.
+
+## Platform support
+
+| Platform | Runtime | Architectures and notes |
+| --- | --- | --- |
+| Android | Native FFI (`libdf.so`) | `arm64`, `arm`, `x64` |
+| iOS | Native FFI (`libdf.dylib`) | `arm64` device and simulator (XCFramework) |
+| macOS | Native FFI (`libdf.dylib`) | `arm64`, `x64` |
+| Windows | Native FFI (`df.dll`) | `x64` (`arm64` is blocked on an upstream `tract` fix) |
+| Linux | Native FFI (`libdf.so`) | `x64`, `arm64` |
+| Web | WebAssembly (`df_bg.wasm`) | Main thread and module Web Worker |
+
+## Requirements
+
+- Flutter `3.38.0` or newer
+- Dart `3.13.1` or newer
+- Network access to GitHub Releases on the first native build for each target (cached locally afterward)
+
+## Installation
+
+Add `deepfilternet` to your project:
+
+```sh
+flutter pub add deepfilternet
+```
+
+Then import it:
+
+```dart
+import 'package:deepfilternet/deepfilternet.dart';
+```
+
+## Processing pipeline
+
+```mermaid
+flowchart LR
+  A["Mic Stream or Audio File"] --> B["48 kHz Mono Float32"]
+  B --> C["Slice into 480-sample Frames"]
+  C --> D["DeepFilterNetWorker (Isolate / Web Worker)"]
+  D --> E["Enhanced 480-sample Frames"]
+```
+
+## Documentation
+
+- [Quick Start](/quick-start): install the package, run a working `DeepFilterNetWorker` example, and compare the worker and synchronous APIs.
+- [Audio Format & Framing](/audio-framing): convert between PCM16 and Float32, pad partial frames, and buffer live microphone streams.
+- [Tuning & Quality](/tuning): adjust `attenLimitDb` and `postFilterBeta` for natural speech or stronger noise removal.
+- [Background Worker](/worker): lifecycle, FIFO pipelining, and zero-copy buffer transfer details.
+- [Web & WebAssembly](/web): bundle size, hosting headers, and Web limitations.
+- [Troubleshooting](/troubleshooting): common runtime exceptions, CI build caching, and Web hosting fixes.
+- [API Reference](https://pub.dev/documentation/deepfilternet/latest/): generated Dart API docs on pub.dev.

@@ -15,9 +15,11 @@ native/
 cbindgen.toml
 ffigen.yaml
 
-# Dev tooling and benchmarks
+# Dev tooling, benchmarks, and docs website
 benchmark/
 tool/
+docs/
+docs.json
 
 # Editor and CI configuration
 .vscode/

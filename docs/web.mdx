@@ -1,0 +1,58 @@
+---
+title: Web & WebAssembly
+description: Using deepfilternet in Flutter Web with the bundled WebAssembly runtime and DeepFilterNet3 model.
+---
+
+Web builds use the packaged `wasm-bindgen` runtime and bundled DeepFilterNet3 ONNX model in `assets/web/`. Flutter includes these assets automatically when you target Web.
+
+## Web Worker usage (recommended)
+
+Use [`DeepFilterNetWorker.spawn()`](/worker) so audio processing does not block browser rendering. It starts a module Web Worker (`df_worker.js`) and initializes the Wasm runtime and model inside the worker automatically, so you do not need to call `DeepFilterNet.initialize()` first:
+
+```dart
+final worker = await DeepFilterNetWorker.spawn(attenLimitDb: 100);
+try {
+  final enhanced = await worker.process(inputFrame);
+} finally {
+  await worker.dispose();
+}
+```
+
+> Calling `DeepFilterNet.initialize()` before `DeepFilterNetWorker.spawn()` is unnecessary and loads the Wasm module and model on the main thread in addition to the worker.
+
+## Main-thread usage
+
+If you use the synchronous [`DeepFilterNet`](/usage) API on the main thread, load the WebAssembly module and bundled model once before calling `DeepFilterNet.create()`:
+
+```dart
+await DeepFilterNet.initialize();
+final filter = DeepFilterNet.create(attenLimitDb: 100);
+try {
+  final enhanced = filter.process(inputFrame);
+} finally {
+  filter.dispose();
+}
+```
+
+`DeepFilterNet.initialize()` is idempotent and safe to call multiple times. Calling `DeepFilterNet.create()` on Web before `initialize()` completes throws `StateError`.
+
+## Bundle size and hosting
+
+The Web assets packaged with `deepfilternet` under `assets/web/` are:
+
+| Asset | Uncompressed size | Purpose |
+| --- | --- | --- |
+| `df_bg.wasm` | ~9.0 MB | Compiled `libdf` WebAssembly runtime |
+| `DeepFilterNet3_onnx.tar.gz` | ~8.0 MB | Bundled DeepFilterNet3 model weights |
+| `df.js` and `df_worker.js` | ~15 KB | `wasm-bindgen` JS glue and module Web Worker |
+
+When deploying to production, configure your web host or CDN to:
+
+- Serve `.wasm` files with `Content-Type: application/wasm` and `.js` files with `application/javascript` (or `text/javascript`).
+- Enable Brotli or gzip compression, since `df_bg.wasm` compresses significantly over the wire.
+- Serve `assets/packages/deepfilternet/assets/web/` with long-lived cache headers (for example `Cache-Control: public, max-age=31536000, immutable` when versioned) so returning users do not re-download the ~17 MB assets.
+
+## Web limitations
+
+- `modelPath` is not supported on Web and throws `UnsupportedError`. The bundled DeepFilterNet3 model is always used.
+- `DeepFilterNet.logs` and `DeepFilterNetWorker.logs` are currently empty streams on Web.

@@ -1,0 +1,47 @@
+---
+title: Troubleshooting
+description: Common runtime exceptions, build hook download issues, CI caching, and Web hosting fixes.
+---
+
+## Runtime exceptions
+
+| Exception | Cause | Fix |
+| --- | --- | --- |
+| `ArgumentError` (`Expected exactly 480 samples`) | Input `Float32List` length does not match `frameLength` (often from passing byte count instead of sample count, or an unpadded tail frame). | Slice input into exact `frameLength`-sample chunks and zero-pad the final partial frame. See [Audio Format & Framing](/audio-framing). |
+| `StateError` (`DeepFilterNet is not initialized`) | Called `DeepFilterNet.create()` on Web before `await DeepFilterNet.initialize()`. | Await `DeepFilterNet.initialize()` once before `create()`, or switch to `DeepFilterNetWorker.spawn()`, which initializes automatically. |
+| `StateError` (`instance has been disposed`) | Called `process()`, `setAttenuationLimit()`, or `setPostFilterBeta()` after `dispose()`. | Guard calls against widget or stream teardown and dispose only after no more frames will be submitted. |
+| `StateError` (`libdf failed to create a DeepFilterNet state`) | Native `df_create` returned null, typically because of an invalid or unreadable `modelPath`. | Verify the file exists at `modelPath` and is a compatible DeepFilterNet ONNX `.tar.gz` archive. Enable `logLevel: DeepFilterNetLogLevel.debug` for details. |
+| `UnsupportedError` (`modelPath is not supported on Web`) | Passed `modelPath` on Flutter Web. | Omit `modelPath` on Web (`kIsWeb ? null : customPath`) to use the bundled DeepFilterNet3 model. |
+| `UnsupportedError` (during build) | Building for an unsupported native target, such as Windows `arm64` (blocked on an upstream `tract` fix). | Check the [Platform support](/) table for supported architectures. |
+
+## Distorted or robotic audio
+
+- Check the sample rate and channel count. Input audio must be 48 kHz mono; feeding 16 kHz or 44.1 kHz audio without resampling distorts speech.
+- Check sample normalization. `Float32List` values must sit in `[-1.0, 1.0]`, not raw `Int16` values in `[-32768, 32767]`.
+- Lower `attenLimitDb` from `100` to `15` to `25` if pauses sound unnaturally silent. See [Tuning & Quality](/tuning).
+- Keep one processor per audio stream. Mixing frames from two streams into one instance corrupts the internal RNN state.
+
+## Native build hook and CI issues
+
+### First build fails with a network or download error
+
+On the first build for a target OS and architecture, `hook/build.dart` downloads `SHA256SUMS.txt` and the matching binary from GitHub Releases.
+
+- Make sure the build machine has HTTPS access to `github.com` and `objects.githubusercontent.com`.
+- In CI environments, cache `.dart_tool/hooks_runner/` between runs to avoid re-downloading on every job.
+- There is currently no offline or vendored binary fallback on a clean machine.
+
+### Checksum verification failure
+
+`hook/build.dart` verifies every downloaded artifact against `SHA256SUMS.txt` before caching it. If a corporate proxy intercepts or modifies downloads, checksum verification fails by design; allowlist GitHub Releases for the build environment.
+
+## Flutter Web issues
+
+### Wasm fails to load or worker throws a MIME error
+
+- Verify your server returns `Content-Type: application/wasm` for `.wasm` files and `application/javascript` for `.js` files.
+- Check the browser DevTools Network tab to confirm `assets/packages/deepfilternet/assets/web/df_bg.wasm`, `df.js`, `df_worker.js`, and `DeepFilterNet3_onnx.tar.gz` all return HTTP `200`.
+
+### Slow initial load on Web
+
+The uncompressed Web assets total about 17 MB (~9 MB Wasm and ~8 MB model). Enable Brotli or gzip compression and cache headers on your host so browsers transfer a smaller payload and cache it across visits.

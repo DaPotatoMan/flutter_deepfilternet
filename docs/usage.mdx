@@ -1,0 +1,61 @@
+---
+title: Synchronous API & Models
+description: Use DeepFilterNet directly on your own isolate, load custom ONNX models on native platforms, and stream native diagnostic logs.
+---
+
+`DeepFilterNet` exposes the synchronous processor directly. Use it when you already manage your own background isolate, in CLI tools, or in benchmarks. For Flutter UI apps, use [`DeepFilterNetWorker`](/worker) so processing never blocks rendering.
+
+## Basic synchronous usage
+
+Create one instance per audio stream, feed it frames of the exact sample count reported by `frameLength`, and call `dispose()` when finished:
+
+```dart
+await DeepFilterNet.initialize();
+
+final filter = DeepFilterNet.create(attenLimitDb: 100);
+try {
+  print(filter.frameLength); // 480 samples (10 ms at 48 kHz) for DFN3
+  final Float32List enhanced = filter.process(inputFrame);
+} finally {
+  filter.dispose();
+}
+```
+
+> Calling `await DeepFilterNet.initialize()` is a no-op on native platforms and loads the Wasm runtime and model on Web, which lets cross-platform code follow the same path.
+
+See [Audio Format & Framing](/audio-framing) for converting PCM16 audio and slicing arbitrary buffers into `frameLength` frames, and [Tuning & Quality](/tuning) for `setAttenuationLimit()` and `setPostFilterBeta()`.
+
+## Custom models (native only)
+
+By default, `DeepFilterNet.create()` and `DeepFilterNetWorker.spawn()` use the embedded DeepFilterNet3 model. On native platforms, you can load a compatible ONNX model tarball from disk:
+
+```dart
+final filter = DeepFilterNet.create(
+  modelPath: '/path/to/DeepFilterNet3_onnx.tar.gz',
+  attenLimitDb: 100,
+);
+```
+
+`modelPath` is not supported on Web and throws `UnsupportedError`. On native platforms, if the file cannot be read or is incompatible, `DeepFilterNet.create()` throws `StateError`.
+
+## Diagnostic logs (native only)
+
+Native diagnostic messages from `libdf` are opt-in via `logLevel` (`error`, `warn`, `info`, `debug`, `trace`). Subscribe to `logs` before calling `process()`:
+
+```dart
+final filter = DeepFilterNet.create(logLevel: DeepFilterNetLogLevel.info);
+final subscription = filter.logs.listen(debugPrint);
+
+try {
+  // Process frames...
+} finally {
+  await subscription.cancel();
+  filter.dispose();
+}
+```
+
+`logs` is a broadcast stream that closes automatically when `dispose()` is called. On Web, `logs` is always an empty stream.
+
+## Resource cleanup
+
+Always call `filter.dispose()` when done to release native memory immediately. `dispose()` is idempotent, so calling it more than once is safe. Calling `process()`, `setAttenuationLimit()`, or `setPostFilterBeta()` after disposal throws `StateError`. On native platforms, a `NativeFinalizer` guards against native memory leaks if `dispose()` is missed, though explicit disposal is still recommended.

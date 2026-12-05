@@ -1,0 +1,72 @@
+{
+  "$schema": "https://docs.page/schema.json",
+  "name": "deepfilternet Docs",
+  "description": "Real-time 48 kHz mono speech noise suppression for Flutter via native FFI and WebAssembly.",
+  "sidebar": [
+    {
+      "group": "Getting Started",
+      "pages": [
+        {
+          "title": "Overview",
+          "href": "/",
+          "icon": "rocket"
+        },
+        {
+          "title": "Quick Start",
+          "href": "/quick-start",
+          "icon": "zap"
+        },
+        {
+          "title": "Audio Format & Framing",
+          "href": "/audio-framing",
+          "icon": "file-audio"
+        }
+      ]
+    },
+    {
+      "group": "Guides",
+      "pages": [
+        {
+          "title": "Background Worker",
+          "href": "/worker",
+          "icon": "cpu"
+        },
+        {
+          "title": "Tuning & Quality",
+          "href": "/tuning",
+          "icon": "sliders"
+        },
+        {
+          "title": "Web & WebAssembly",
+          "href": "/web",
+          "icon": "globe"
+        },
+        {
+          "title": "Synchronous API & Models",
+          "href": "/usage",
+          "icon": "code"
+        }
+      ]
+    },
+    {
+      "group": "Reference",
+      "pages": [
+        {
+          "title": "Troubleshooting",
+          "href": "/troubleshooting",
+          "icon": "alert-circle"
+        }
+      ]
+    },
+    {
+      "group": "Internals",
+      "pages": [
+        {
+          "title": "Native Binaries & Releases",
+          "href": "/native-binaries",
+          "icon": "shield-check"
+        }
+      ]
+    }
+  ]
+}
