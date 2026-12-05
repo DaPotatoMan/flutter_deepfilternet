@@ -6,7 +6,7 @@ import 'package:deepfilternet/src/shared/common.dart';
 import 'package:deepfilternet/src/shared/web_utils.dart';
 
 /// A stateful DeepFilterNet processor for 48 kHz mono float32 audio.
-class DeepFilterNet implements stub.DeepFilterNet {
+final class DeepFilterNet implements stub.DeepFilterNet {
   new _(this._state, this.frameLength);
 
   /// Creates a processor using the bundled WebAssembly model.

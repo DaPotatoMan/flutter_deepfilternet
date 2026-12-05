@@ -7,7 +7,7 @@ import 'package:deepfilternet/src/shared/common.dart';
 ///
 /// Create one instance per audio stream. Calls to [process] are handled in
 /// order, preserving the state required by DeepFilterNet between frames.
-abstract class DeepFilterNetWorker {
+abstract base class DeepFilterNetWorker {
   new(this.frameLength);
 
   static Error get _unsupported => UnsupportedError('DeepFilterNet is not supported on this platform.');

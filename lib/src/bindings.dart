@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:deepfilternet/src/shared/common.dart';
 
 /// A stateful DeepFilterNet processor for 48 kHz mono float32 audio.
-class DeepFilterNet {
+abstract interface class DeepFilterNet {
   /// Creates a processor using the model embedded in the published binary.
   ///
   /// Call and await [initialize] first. Web does not support [modelPath].
