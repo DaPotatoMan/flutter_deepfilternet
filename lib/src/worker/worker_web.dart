@@ -177,14 +177,19 @@ final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
     if (frame.length != frameLength) {
       throw ArgumentError.value(frame.length, 'frame.length', 'Expected exactly $frameLength samples.');
     }
-    final buffer = frame.buffer.toJS;
+
+    final isFullBuffer = frame.offsetInBytes == 0 && frame.lengthInBytes == frame.buffer.lengthInBytes;
+    final transferable = isFullBuffer ? frame : Float32List.fromList(frame);
+    final buffer = transferable.buffer.toJS;
+
     final response = await _channel.invoke(
       .new(
         method: .process,
-        frame: JSFloat32Array(buffer, frame.offsetInBytes, frame.length),
+        frame: JSFloat32Array(buffer, transferable.offsetInBytes, transferable.length),
         transfer: buffer.createTransfer(),
       ),
     );
+
     return Float32List.fromList(response.frame!.toDart);
   }
 
