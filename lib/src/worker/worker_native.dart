@@ -45,6 +45,10 @@ class const _DeepFilterNetParams({
   final DeepFilterNetLogLevel? logLevel,
 });
 
+/// A DeepFilterNet processor that runs on a dedicated worker isolate.
+///
+/// Create one instance per audio stream. Calls to [process] are handled in
+/// order, preserving the state required by DeepFilterNet between frames.
 final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
   new _(this._connection, super.frameLength);
 
@@ -61,6 +65,11 @@ final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
   @override
   Stream<String> get logs => _logs.stream;
 
+  /// Starts a worker isolate and creates its DeepFilterNet state.
+  ///
+  /// Set [modelPath] to load a compatible ONNX model tarball instead of the
+  /// embedded model. Set [attenLimitDb] to cap noise attenuation in decibels,
+  /// and [logLevel] to collect native diagnostic messages through [logs].
   static Future<DeepFilterNetWorker> spawn({
     String? modelPath,
     double attenLimitDb = 100,

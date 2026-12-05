@@ -1,10 +1,17 @@
 name: deepfilternet
-description: DeepFilterNet real-time speech noise suppression for Flutter.
+description: Real-time 48 kHz mono speech noise suppression for Flutter using DeepFilterNet.
 version: 0.0.1
 
 homepage: https://github.com/DaPotatoMan/flutter_deepfilternet
 repository: https://github.com/DaPotatoMan/flutter_deepfilternet
 issue_tracker: https://github.com/DaPotatoMan/flutter_deepfilternet/issues
+
+topics:
+  - audio
+  - noise-suppression
+  - dsp
+  - ffi
+  - wasm
 
 environment:
   sdk: ^3.13.1

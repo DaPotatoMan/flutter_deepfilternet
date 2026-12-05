@@ -128,11 +128,20 @@ final class _WorkerRpcChannel(final _WorkerMessageChannel _messages) {
       _messages.send(request, state: request.method == .initialize ? null : _state.value);
 }
 
+/// A DeepFilterNet processor that runs in a dedicated module Web Worker.
+///
+/// Create one instance per audio stream. Calls to [process] are handled in
+/// order, preserving the state required by DeepFilterNet between frames.
 final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
   new _(this._channel, super.frameLength);
 
   final _WorkerRpcChannel _channel;
 
+  /// Starts a module Web Worker and creates its DeepFilterNet state using the
+  /// bundled model.
+  ///
+  /// [modelPath] is not supported on Web. [logLevel] is accepted for API
+  /// compatibility, but [logs] is always empty on Web.
   static Future<DeepFilterNetWorker> spawn({
     String? modelPath,
     double attenLimitDb = 100,

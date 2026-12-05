@@ -7,11 +7,21 @@ import 'package:deepfilternet/src/bindings_native_generated.dart';
 import 'package:deepfilternet/src/shared/common.dart';
 import 'package:ffi/ffi.dart';
 
+/// A stateful DeepFilterNet processor for 48 kHz mono float32 audio.
 class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
   new _(this._state, this.frameLength) {
     _finalizer.attach(this, _state.cast(), detach: this);
   }
 
+  /// Creates a processor using the model embedded in the published binary.
+  ///
+  /// Call and await [initialize] first to keep code compatible with Web.
+  ///
+  /// Set [modelPath] to load a compatible ONNX model tarball instead.
+  ///
+  /// Set [attenLimitDb] to cap noise attenuation in decibels.
+  ///
+  /// Set [logLevel] to collect native diagnostic messages through [logs].
   factory create({String? modelPath, double attenLimitDb = 100, DeepFilterNetLogLevel? logLevel}) {
     final path = (modelPath ?? '').toNativeUtf8();
     final nativeLogLevel = logLevel?.name.toNativeUtf8();
@@ -44,6 +54,11 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
 
   bool _disposed = false;
 
+  /// Prepares the package for processing.
+  ///
+  /// Native platforms are ready immediately. Calling this before
+  /// [DeepFilterNet.create] keeps application code compatible with Web, where
+  /// the WebAssembly runtime and model must be loaded asynchronously.
   static Future<void> initialize() async {}
 
   @override

@@ -2,10 +2,19 @@ import 'package:meta/meta.dart';
 
 /// Log levels accepted by the platform implementations.
 enum DeepFilterNetLogLevel {
+  /// Only fatal or unrecoverable errors.
   error,
+
+  /// Warnings and errors.
   warn,
+
+  /// Informational lifecycle messages, warnings, and errors.
   info,
+
+  /// Detailed diagnostic messages for debugging.
   debug,
+
+  /// Most verbose trace-level diagnostic output.
   trace,
 }
 

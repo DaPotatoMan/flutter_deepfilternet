@@ -115,7 +115,7 @@ To bump DeepFilterNet:
 1. Update the `native/DeepFilterNet` submodule to an exact upstream tag.
 2. Rebase or remove the embedded-model patch as required by the new C API.
 3. Regenerate `native/df.h` with cbindgen and regenerate
-   `lib/src/df_bindings_generated.dart` with ffigen if the C API changed.
+   `lib/src/bindings_native_generated.dart` with ffigen if the C API changed.
 4. Run the CI workflow through a new `libdf-v*` tag.
 5. Update `releaseTag` in `hook/build.dart` after that release is complete.
 

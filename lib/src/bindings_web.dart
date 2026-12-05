@@ -5,9 +5,16 @@ import 'package:deepfilternet/src/bindings.dart' as stub;
 import 'package:deepfilternet/src/shared/common.dart';
 import 'package:deepfilternet/src/shared/web_utils.dart';
 
+/// A stateful DeepFilterNet processor for 48 kHz mono float32 audio.
 class DeepFilterNet implements stub.DeepFilterNet {
   new _(this._state, this.frameLength);
 
+  /// Creates a processor using the bundled WebAssembly model.
+  ///
+  /// Call and await [initialize] before calling this constructor.
+  ///
+  /// [modelPath] is not supported on Web. [logLevel] is accepted for API
+  /// compatibility, but [logs] is always empty on Web.
   factory create({
     String? modelPath,
     double attenLimitDb = 100,
@@ -33,7 +40,8 @@ class DeepFilterNet implements stub.DeepFilterNet {
     return ._(state, frameLength);
   }
 
-  /// Loads the Wasm module required by [DeepFilterNet.create]. Safe to call repeatedly.
+  /// Prepares the package for processing by loading the WebAssembly runtime and
+  /// bundled model. Safe to call repeatedly.
   static Future<void> initialize() => WasmBindgen.load();
 
   @override
