@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/retry.dart';
 
 const releaseTag = 'libdf-v0.5.6-capi';
 const releaseBase = 'https://github.com/dapotatoman/flutter_deepfilternet/releases/download/$releaseTag';
@@ -13,12 +16,9 @@ const _assetId = 'src/df_bindings_generated.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
-    if (!input.config.buildCodeAssets) {
-      return;
-    }
+    if (!input.config.buildCodeAssets) return;
 
-    final lib = _NativeLibraryTarget(input);
-    final localFile = await lib.loadLibrary();
+    final localFile = await _NativeLibraryTarget(input).loadLibrary();
 
     output.assets.code.add(
       .new(
@@ -34,12 +34,17 @@ void main(List<String> args) async {
 class _NativeLibraryTarget(final BuildInput input) {
   final CodeConfig config = input.config.code;
 
-  late final cacheDirectory = Directory.fromUri(
-    input.outputDirectory.resolve('native_cache/'),
+  final releaseCacheDir = Directory.fromUri(
+    input.outputDirectory.resolve('native_cache/$releaseTag/'),
+  );
+
+  late final targetCacheDir = Directory.fromUri(
+    releaseCacheDir.uri.resolve('$rustTargetTriple/'),
   );
 
   OS get os => config.targetOS;
   Architecture get arch => config.targetArchitecture;
+  String get fileName => os.dylibFileName('df');
 
   /// The Rust target triple for the selected platform.
   String get rustTargetTriple {
@@ -74,114 +79,48 @@ class _NativeLibraryTarget(final BuildInput input) {
     };
   }
 
-  /// The native library filename for the selected operating system.
-  String get fileName {
-    return switch (os) {
-      .android || .linux => 'libdf.so',
-      .iOS || .macOS => 'libdf.dylib',
-      .windows => 'df.dll',
-      _ => throw UnsupportedError('DeepFilterNet does not support $os.'),
-    };
-  }
-
-  String get iosSliceName {
-    final targetTriple = rustTargetTriple;
-    return targetTriple == 'aarch64-apple-ios-sim' ? 'ios-arm64-simulator' : 'ios-arm64';
-  }
-
   /// Loads the native library for this build target into the local cache.
   Future<File> loadLibrary() async {
-    await cacheDirectory.create(recursive: true);
+    await targetCacheDir.create(recursive: true);
 
-    if (os == .iOS) {
-      return _loadCachedLibrary(
-        assetName: 'DeepFilter.xcframework.zip',
-        fileName: 'libdf.dylib',
-        extractLibrary: (bytes) => _extractIosLibrary(bytes, iosSliceName),
-      );
-    }
+    final targetFile = _AtomicFile.fromDir(targetCacheDir, fileName);
+    if (targetFile.existsSync()) return targetFile;
 
-    return _loadCachedLibrary(
-      assetName: 'libdf-$rustTargetTriple-$fileName',
-      fileName: fileName,
-      extractLibrary: (bytes) => bytes,
-    );
-  }
+    final isIos = os == .iOS;
+    final assetName = isIos ? 'DeepFilter.xcframework.zip' : 'libdf-$rustTargetTriple-$fileName';
+    final downloaded = await _ReleaseDownloader.load(releaseCacheDir, assetName);
+    final bytes = isIos ? _extractIosLibrary(downloaded) : downloaded;
 
-  /// Downloads, extracts, and caches one native library asset.
-  Future<File> _loadCachedLibrary({
-    required String assetName,
-    required String fileName,
-    required List<int> Function(Uint8List bytes) extractLibrary,
-  }) async {
-    final file = _AtomicFile.at([cacheDirectory.path, fileName]);
-    if (file.existsSync()) return file;
-
-    final bytes = await _ReleaseDownloader.load(cacheDirectory, assetName);
-
-    return await file.write(extractLibrary(bytes));
+    return targetFile.write(bytes);
   }
 
   /// Extracts the matching dylib slice from the iOS XCFramework archive.
-  List<int> _extractIosLibrary(Uint8List zipBytes, String expectedSlice) {
-    const assetName = 'DeepFilter.xcframework.zip';
+  List<int> _extractIosLibrary(Uint8List zipBytes) {
+    final slice = config.iOS.targetSdk == .iPhoneSimulator ? 'ios-arm64-simulator' : 'ios-arm64';
     final archive = ZipDecoder().decodeBytes(zipBytes, verify: true);
-    final candidates = archive.files.where(
-      (file) => file.isFile && file.name.endsWith('/libdf.dylib') && file.name.contains('/$expectedSlice/'),
+    final matches = archive.files.where(
+      (file) => file.isFile && file.name.endsWith('/libdf.dylib') && file.name.contains('/$slice/'),
     );
-    if (candidates.length != 1) {
-      throw StateError(
-        'Expected one $expectedSlice libdf.dylib in $assetName, '
-        'found ${candidates.length}.',
-      );
+
+    if (matches.length != 1) {
+      throw StateError('Expected one $slice libdf.dylib in DeepFilter.xcframework.zip, found ${matches.length}.');
     }
-    return candidates.single.content;
+
+    return matches.single.content;
   }
 }
 
 class _ReleaseDownloader {
+  static final _hexSha256 = RegExp(r'^[0-9a-fA-F]{64}$');
+
   /// Loads and verifies a release asset using the cached checksum manifest.
-  static Future<Uint8List> load(Directory cacheDirectory, String assetName) async {
-    return verified(assetName, await checksums(cacheDirectory));
-  }
-
-  /// Loads the published checksum manifest, caching it locally.
-  static Future<Map<String, String>> checksums(Directory cacheDirectory) async {
-    final checksumFile = _AtomicFile.at([
-      cacheDirectory.path,
-      'SHA256SUMS.txt',
-    ]);
-
-    final bytes = checksumFile.existsSync()
-        ? await checksumFile.readAsBytes()
-        : await download('$releaseBase/SHA256SUMS.txt');
-
-    if (!checksumFile.existsSync()) {
-      await checksumFile.write(bytes);
-    }
-
-    final checksums = <String, String>{};
-    for (final line in utf8.decode(bytes).split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
-      final parts = trimmed.split(RegExp(r'\s+'));
-      if (parts.length < 2 || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(parts[0])) {
-        throw FormatException('Invalid SHA256SUMS.txt line: $line');
-      }
-      checksums[parts.last.replaceFirst(RegExp(r'^\*'), '')] = parts.first.toLowerCase();
-    }
-    return checksums;
-  }
-
-  /// Downloads a release asset and verifies its SHA-256 checksum.
-  static Future<Uint8List> verified(String assetName, Map<String, String> checksums) async {
+  static Future<Uint8List> load(Directory cacheDir, String assetName) async {
+    final checksums = await _loadChecksums(cacheDir);
     final expectedHash = checksums[assetName];
 
-    if (expectedHash == null) {
-      throw StateError('No checksum published for $assetName.');
-    }
+    if (expectedHash == null) throw StateError('No checksum published for $assetName.');
 
-    final bytes = await download('$releaseBase/$assetName');
+    final bytes = await _download('$releaseBase/$assetName');
     final actualHash = sha256.convert(bytes).toString();
 
     if (actualHash != expectedHash) {
@@ -191,24 +130,45 @@ class _ReleaseDownloader {
     return bytes;
   }
 
-  /// Downloads bytes from [url].
-  static Future<Uint8List> download(String url) async {
-    final client = HttpClient();
+  static Future<Map<String, String>> _loadChecksums(Directory cacheDir) async {
+    final file = _AtomicFile.fromDir(cacheDir, 'SHA256SUMS.txt');
+    final bytes = file.existsSync()
+        ? await file.readAsBytes()
+        : await _download('$releaseBase/SHA256SUMS.txt').then((data) async {
+            await file.write(data);
+            return data;
+          });
+
+    final checksums = <String, String>{};
+    for (final line in const LineSplitter().convert(utf8.decode(bytes))) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final parts = trimmed.split(RegExp(r'\s+'));
+      if (parts.length < 2 || !_hexSha256.hasMatch(parts.first)) {
+        throw FormatException('Invalid SHA256SUMS.txt line: $line');
+      }
+      checksums[parts.last.replaceFirst(RegExp(r'^\*'), '')] = parts.first.toLowerCase();
+    }
+    return checksums;
+  }
+
+  static Future<Uint8List> _download(String url) async {
+    final client = RetryClient(
+      http.Client(),
+      retries: 2,
+      when: (response) => response.statusCode == HttpStatus.tooManyRequests || response.statusCode >= 500,
+    );
 
     try {
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(HttpHeaders.userAgentHeader, 'deepfilternet-build-hook');
-      final response = await request.close();
+      final uri = Uri.parse(url);
+      final response = await client
+          .get(uri, headers: {HttpHeaders.userAgentHeader: 'deepfilternet-build-hook'})
+          .timeout(const .new(minutes: 2));
 
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
-        throw HttpException('Download failed with HTTP ${response.statusCode}', uri: .parse(url));
+        throw HttpException('Download failed with HTTP ${response.statusCode}', uri: uri);
       }
-
-      final builder = BytesBuilder(copy: false);
-      await response.forEach(builder.add);
-
-      return builder.takeBytes();
+      return response.bodyBytes;
     } finally {
       client.close();
     }
@@ -216,15 +176,30 @@ class _ReleaseDownloader {
 }
 
 extension type _AtomicFile(File file) implements File {
-  factory at(List<String> parts) {
-    return .new(File(parts.join(Platform.pathSeparator)));
-  }
+  factory fromDir(Directory dir, String name) => .new(
+    File.fromUri(dir.uri.resolve(name)),
+  );
 
-  /// Atomically write contents to this [file]
+  static final _random = Random();
+
+  /// Atomically writes [bytes] to this file, tolerating concurrent writers.
   Future<_AtomicFile> write(List<int> bytes) async {
-    final tmp = File('$path.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    await tmp.rename(path);
+    final tmp = File('$path.$pid.${_random.nextInt(1 << 32)}.tmp');
+
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(path);
+    } on FileSystemException {
+      if (tmp.existsSync()) {
+        try {
+          await tmp.delete();
+        } on FileSystemException {
+          // Best-effort cleanup.
+        }
+      }
+
+      if (!existsSync()) rethrow;
+    }
 
     return this;
   }
