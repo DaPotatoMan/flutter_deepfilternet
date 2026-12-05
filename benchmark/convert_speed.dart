@@ -18,7 +18,6 @@ final class WorkerFrameLatencyBenchmark extends AsyncBenchmarkBase {
   late final DeepFilterNetWorker _worker;
   late final List<Float32List> _frames;
   var _frameIndex = 0;
-  double _resultSample = 0;
 
   @override
   Future<void> setup() async {
@@ -29,9 +28,8 @@ final class WorkerFrameLatencyBenchmark extends AsyncBenchmarkBase {
 
   @override
   Future<void> run() async {
-    final output = await _worker.process(_frames[_frameIndex]);
+    await _worker.process(_frames[_frameIndex]);
     _frameIndex = (_frameIndex + 1) % _frames.length;
-    _resultSample = output[0];
   }
 
   @override
@@ -45,7 +43,6 @@ final class WorkerFullEncodeBenchmark extends AsyncBenchmarkBase {
 
   late final DeepFilterNetWorker _worker;
   late final _PcmWav _input;
-  int _encodedLength = 0;
 
   @override
   Future<void> setup() async {
@@ -64,7 +61,7 @@ final class WorkerFullEncodeBenchmark extends AsyncBenchmarkBase {
       final output = await _worker.process(frame);
       enhanced.setRange(offset, offset + validLength, output);
     }
-    _encodedLength = _encodeMonoPcm16Wav(enhanced, sampleRate: _input.sampleRate).length;
+    _encodeMonoPcm16Wav(enhanced, sampleRate: _input.sampleRate);
   }
 
   @override
@@ -76,7 +73,7 @@ Future<void> _runBenchmarks() async {
   await WorkerFullEncodeBenchmark().report();
 
   final metrics = await _measurePacedLatency();
-  print(
+  stdout.writeln(
     'DeepFilterNetWorker.paced: '
     'p95=${metrics.p95Micros} us, '
     'p99=${metrics.p99Micros} us, '
@@ -97,20 +94,18 @@ Future<_PacedMetrics> _measurePacedLatency() async {
     final completed = Completer<void>();
     var frameIndex = 0;
     var peakQueueDepth = 0;
-    double resultSample = 0;
 
     late final Timer timer;
     timer = Timer.periodic(period, (_) {
       if (frameIndex == _pacedFrameCount) {
         timer.cancel();
-        Future.wait(pending).then(completed.complete, onError: completed.completeError);
+        unawaited(Future.wait(pending).then(completed.complete, onError: completed.completeError));
         return;
       }
 
       final stopwatch = Stopwatch()..start();
       late final Future<void> call;
-      call = worker.process(frames[frameIndex++ % frames.length]).then((output) {
-        resultSample = output[0];
+      call = worker.process(frames[frameIndex++ % frames.length]).then((_) {
         latencies.add(stopwatch.elapsedMicroseconds);
       });
       pending.add(call);
@@ -148,7 +143,7 @@ final class _SecondsEmitter implements ScoreEmitter {
   const _SecondsEmitter();
 
   @override
-  void emit(String name, double value) => print('$name: ${value / Duration.microsecondsPerSecond} sec.');
+  void emit(String name, double value) => stdout.writeln('$name: ${value / Duration.microsecondsPerSecond} sec.');
 }
 
 final class _PacedMetrics {
@@ -223,19 +218,21 @@ Uint8List _encodeMonoPcm16Wav(Float32List samples, {required int sampleRate}) {
   final dataLength = samples.length * 2;
   final bytes = Uint8List(44 + dataLength);
   final data = ByteData.sublistView(bytes);
-  bytes.setRange(0, 4, ascii.encode('RIFF'));
-  data.setUint32(4, 36 + dataLength, Endian.little);
-  bytes.setRange(8, 12, ascii.encode('WAVE'));
-  bytes.setRange(12, 16, ascii.encode('fmt '));
-  data.setUint32(16, 16, Endian.little);
-  data.setUint16(20, 1, Endian.little);
-  data.setUint16(22, 1, Endian.little);
-  data.setUint32(24, sampleRate, Endian.little);
-  data.setUint32(28, sampleRate * 2, Endian.little);
-  data.setUint16(32, 2, Endian.little);
-  data.setUint16(34, 16, Endian.little);
-  bytes.setRange(36, 40, ascii.encode('data'));
-  data.setUint32(40, dataLength, Endian.little);
+  bytes
+    ..setRange(0, 4, ascii.encode('RIFF'))
+    ..setRange(8, 12, ascii.encode('WAVE'))
+    ..setRange(12, 16, ascii.encode('fmt '))
+    ..setRange(36, 40, ascii.encode('data'));
+  data
+    ..setUint32(4, 36 + dataLength, Endian.little)
+    ..setUint32(16, 16, Endian.little)
+    ..setUint16(20, 1, Endian.little)
+    ..setUint16(22, 1, Endian.little)
+    ..setUint32(24, sampleRate, Endian.little)
+    ..setUint32(28, sampleRate * 2, Endian.little)
+    ..setUint16(32, 2, Endian.little)
+    ..setUint16(34, 16, Endian.little)
+    ..setUint32(40, dataLength, Endian.little);
   for (var index = 0; index < samples.length; index++) {
     final clamped = samples[index].clamp(-1.0, 1.0);
     final pcm = clamped == 1.0 ? 32767 : (clamped * 32768).round();

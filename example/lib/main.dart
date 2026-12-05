@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:audio_decoder/audio_decoder.dart';
 import 'package:deepfilternet/deepfilternet.dart';
 import 'package:flutter/foundation.dart';
+// ignore: deprecated_member_use, keep compatibility with Flutter versions prior to 3.47.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:universal_web/js_interop.dart';

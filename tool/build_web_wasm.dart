@@ -67,8 +67,8 @@ Future<void> _runProcess(
   );
 
   process
-    ..stdout.transform(utf8.decoder).listen(print)
-    ..stderr.transform(utf8.decoder).listen(print);
+    ..stdout.transform(utf8.decoder).listen(stdout.write)
+    ..stderr.transform(utf8.decoder).listen(stderr.write);
 
   if (await process.exitCode case final code when code != 0) {
     throw ProcessException(command, args, errorMessage, code);
