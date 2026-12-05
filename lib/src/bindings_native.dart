@@ -7,8 +7,10 @@ import 'package:deepfilternet/src/bindings_native_generated.dart';
 import 'package:deepfilternet/src/shared/common.dart';
 import 'package:ffi/ffi.dart';
 
-class DeepFilterNet implements stub.DeepFilterNet {
-  new _(this._state, this.frameLength);
+class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
+  new _(this._state, this.frameLength) {
+    _finalizer.attach(this, _state.cast(), detach: this);
+  }
 
   factory create({String? modelPath, double attenLimitDb = 100, DeepFilterNetLogLevel? logLevel}) {
     final path = (modelPath ?? '').toNativeUtf8();
@@ -32,6 +34,10 @@ class DeepFilterNet implements stub.DeepFilterNet {
       if (nativeLogLevel != null) malloc.free(nativeLogLevel);
     }
   }
+
+  static final _finalizer = NativeFinalizer(
+    Native.addressOf<NativeFunction<Void Function(Pointer<DFState>)>>(df_free).cast(),
+  );
 
   final Pointer<DFState> _state;
   final _logs = StreamController<String>.broadcast(sync: true);
@@ -89,6 +95,7 @@ class DeepFilterNet implements stub.DeepFilterNet {
   void dispose() {
     if (_disposed) return;
 
+    _finalizer.detach(this);
     _drainLogs();
     df_free(_state);
     _disposed = true;
