@@ -199,7 +199,7 @@ final class DeepFilterNetWorker extends stub.DeepFilterNetWorker {
       ),
     );
 
-    return Float32List.fromList(response.frame!.toDart);
+    return response.frame!.toDart;
   }
 
   @override
