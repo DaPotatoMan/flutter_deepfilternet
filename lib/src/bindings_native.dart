@@ -8,8 +8,8 @@ import 'package:deepfilternet/src/shared/common.dart';
 import 'package:ffi/ffi.dart';
 
 /// A stateful DeepFilterNet processor for 48 kHz mono float32 audio.
-class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
-  new _(this._state, this.frameLength) {
+final class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
+  new _(this._state, this._buffer, this.frameLength) {
     _finalizer.attach(this, _state.cast(), detach: this);
   }
 
@@ -38,7 +38,12 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
       }
 
       final frameLength = df_get_frame_length(state);
-      return ._(state, frameLength);
+      try {
+        return ._(state, .allocate(frameLength), frameLength);
+      } catch (_) {
+        df_free(state);
+        rethrow;
+      }
     } finally {
       malloc.free(path);
       if (nativeLogLevel != null) malloc.free(nativeLogLevel);
@@ -50,6 +55,7 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
   );
 
   final Pointer<DFState> _state;
+  final _NativeFrameBuffer _buffer;
   final _logs = StreamController<String>.broadcast(sync: true);
 
   bool _disposed = false;
@@ -75,19 +81,11 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
       throw ArgumentError.value(frame.length, 'frame.length', 'Expected exactly $frameLength samples.');
     }
 
-    final input = calloc<Float>(frameLength);
-    final output = calloc<Float>(frameLength);
-
     try {
-      input.asTypedList(frameLength).setAll(0, frame);
-      df_process_frame(_state, input, output);
-
-      return .fromList(output.asTypedList(frameLength));
+      _buffer.writeInput(frame);
+      df_process_frame(_state, _buffer.input, _buffer.output);
+      return _buffer.readOutput();
     } finally {
-      calloc
-        ..free(input)
-        ..free(output);
-
       _drainLogs();
     }
   }
@@ -113,6 +111,7 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
     _finalizer.detach(this);
     _drainLogs();
     df_free(_state);
+    _buffer.dispose();
     _disposed = true;
     unawaited(_logs.close());
   }
@@ -131,5 +130,33 @@ class DeepFilterNet implements stub.DeepFilterNet, Finalizable {
 
   void _ensureUsable() {
     if (_disposed) throw StateError('This DeepFilterNet instance has been disposed.');
+  }
+}
+
+/// Reusable contiguous native input/output float buffer for `df_process_frame`.
+final class _NativeFrameBuffer._(final Pointer<Float> input, int frameLength) implements Finalizable {
+  this {
+    _finalizer.attach(this, input.cast(), detach: this);
+  }
+
+  factory allocate(int frameLength) => ._(calloc<Float>(frameLength * 2), frameLength);
+  static final _finalizer = NativeFinalizer(calloc.nativeFree);
+
+  final Pointer<Float> output = input + frameLength;
+  final Float32List _inputView = input.asTypedList(frameLength);
+  final Float32List _outputView = (input + frameLength).asTypedList(frameLength);
+
+  bool _disposed = false;
+
+  Float32List readOutput() => .fromList(_outputView);
+
+  void writeInput(Float32List frame) => _inputView.setAll(0, frame);
+
+  void dispose() {
+    if (_disposed) return;
+
+    _disposed = true;
+    _finalizer.detach(this);
+    calloc.free(input);
   }
 }
